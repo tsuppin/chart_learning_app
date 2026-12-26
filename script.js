@@ -1,6 +1,6 @@
 /**
  * Chart Learning App - Logic
- * ローソク足1本ずつめくり + 価格キャリブレーション + リアルタイム損益計算
+ * チャート画像を少しずつめくる練習ツール (めくり / 自動再生 / ズーム / ペイント)
  */
 
 document.addEventListener('DOMContentLoaded', () => {
@@ -21,12 +21,7 @@ document.addEventListener('DOMContentLoaded', () => {
         });
     }
 
-    const sellInput = document.getElementById('sellPos');
-    const buyInput = document.getElementById('buyPos');
-    const priceInput = document.getElementById('currentPrice');
-    const techniqueSelect = document.getElementById('techniqueTag');
     const currentStepEl = document.getElementById('currentStep');
-    const historyList = document.getElementById('historyList');
 
     const stepDecBtn = document.getElementById('stepDec');
     const stepIncBtn = document.getElementById('stepInc');
@@ -34,19 +29,6 @@ document.addEventListener('DOMContentLoaded', () => {
     const speedDecBtn = document.getElementById('speedDecBtn');
     const speedIncBtn = document.getElementById('speedIncBtn');
     const speedValueInput = document.getElementById('speedValueInput');
-
-    // PL display elements
-    const unrealizedPLEl = document.getElementById('unrealizedPL');
-    const realizedPLEl = document.getElementById('realizedPL');
-    const totalPLEl = document.getElementById('totalPL');
-    const avgSellPriceEl = document.getElementById('avgSellPriceDisplay');
-    const avgBuyPriceEl = document.getElementById('avgBuyPriceDisplay');
-    const sellEntryRow = document.getElementById('sellEntryRow');
-    const buyEntryRow = document.getElementById('buyEntryRow');
-    const sellUnrealizedPLEl = document.getElementById('sellUnrealizedPL');
-    const buyUnrealizedPLEl = document.getElementById('buyUnrealizedPL');
-    const sellPLRow = document.getElementById('sellPLRow');
-    const buyPLRow = document.getElementById('buyPLRow');
 
     const zoomOutBtn = document.getElementById('zoomOut');
     const zoomInBtn = document.getElementById('zoomIn');
@@ -63,15 +45,6 @@ document.addEventListener('DOMContentLoaded', () => {
     const canvasTextConfirmBtn = document.getElementById('canvasTextConfirmBtn');
     const canvasTextCancelBtn = document.getElementById('canvasTextCancelBtn');
 
-    // Candle width calibration
-    const calibrateBtn = document.getElementById('calibrateBtn');
-    const calibrateStatus = document.getElementById('calibrateStatus');
-
-    // Price calibration
-    const priceCalibrateBtn = document.getElementById('priceCalibrateBtn');
-    const priceCalibrateStatus = document.getElementById('priceCalibrateStatus');
-    const priceReadModeToggle = document.getElementById('priceReadModeToggle');
-
     // Image navigation elements
     const imageNavArea = document.getElementById('imageNavArea');
     const prevImageBtn = document.getElementById('prevImageBtn');
@@ -86,37 +59,11 @@ document.addEventListener('DOMContentLoaded', () => {
         height: 0,
         stepSize: 23,
         currentStep: 0,
-        maxSteps: 0,
-        history: [],
+        gridOrigin: 46,     // めくり位置の基準 (ここから送り幅ごとに止まる)
+        slideTarget: null,  // めくりアニメーションの到達位置
         isFinished: false,
         scale: 1.0,
         isAutoFit: true,
-
-        // PL State
-        avgSellPrice: 0,  // 売りの平均建値
-        avgBuyPrice: 0,    // 買いの平均建値
-        accRealizedPL: 0,  // 累計確定損益
-        prevSellPos: 0,    // 前回ステップの売りポジション数
-        prevBuyPos: 0,     // 前回ステップの買いポジション数
-
-        // Candle Calibration State
-        isCalibrating: false,
-        calibrationClicks: [],
-        candleWidth: null,
-
-        // Price Calibration State
-        isPriceCalibrating: false,
-        priceCalibrationStep: 0,
-        priceCalPoints: [],
-        priceCalibrated: false,
-
-        // Price read mode
-        priceReadMode: false,
-
-        // Mouse tracking
-        mouseX: -1,
-        mouseY: -1,
-        showCrosshair: false,
 
         // Paint State
         paintColor: null,
@@ -133,6 +80,8 @@ document.addEventListener('DOMContentLoaded', () => {
         // Animation
         animating: false,
         animationFrameId: null,
+        autoPlaying: false, // 画像の切替待ちも含めて自動めくり中か
+        isLoadingImage: false,
         autoPlayInterval: null,
         autoRewindInterval: null,
         autoPlaySpeed: 600,
@@ -144,13 +93,12 @@ document.addEventListener('DOMContentLoaded', () => {
         // Multi-image (folder) state
         imageFiles: [],
         imageFileIndex: 0,
+        imageFile: null,
 
         // Loop mode: null | 'folder' | 'image'
         loopMode: null,
 
-        // Cached offscreen source canvas & rAF flag
-        sourceCanvas: null,
-        sourceCtx: null,
+        // rAF flag
         drawPending: false,
     };
 
@@ -158,27 +106,20 @@ document.addEventListener('DOMContentLoaded', () => {
     //  EVENT LISTENERS
     // ==========================================
     if (fileInput) {
-        fileInput.addEventListener('change', handleFolderUpload);
+        fileInput.addEventListener('change', handleFilesSelected);
     }
     // Disable context menu on canvas to avoid interference with clicks/touches
     if (canvas) {
         canvas.addEventListener('contextmenu', (e) => e.preventDefault());
     }
-    if (imageInput) imageInput.addEventListener('change', handleImageFileSelect);
+    if (imageInput) imageInput.addEventListener('change', handleFilesSelected);
     if (nextBtn) nextBtn.addEventListener('click', handleNextDay);
     if (prevBtn) prevBtn.addEventListener('click', handlePrevDay);
     if (autoPlayBtn) autoPlayBtn.addEventListener('click', toggleAutoPlay);
     if (autoRewindBtn) autoRewindBtn.addEventListener('click', toggleAutoRewind);
     if (resetCurrentBtn) resetCurrentBtn.addEventListener('click', resetCurrentImage);
-    if (calibrateBtn) calibrateBtn.addEventListener('click', startCalibration);
     if (maskResetBtn) maskResetBtn.addEventListener('click', handleMaskReset);
     if (maskRevealBtn) maskRevealBtn.addEventListener('click', handleMaskReveal);
-    if (priceCalibrateBtn) priceCalibrateBtn.addEventListener('click', startPriceCalibration);
-    if (priceReadModeToggle) priceReadModeToggle.addEventListener('change', (e) => {
-        appState.priceReadMode = e.target.checked;
-        updateCursorStyle();
-        drawCanvas();
-    });
 
     // === INLINE TEXT INPUT MANAGEMENT ===
     let currentTextInputCoords = null;
@@ -189,6 +130,9 @@ document.addEventListener('DOMContentLoaded', () => {
 
     function openTextInput(coords, e) {
         if (!canvasTextInputWrapper || !canvasTextInput) return;
+        // 自動めくりが入力欄を閉じてしまうため、入力中は止める
+        stopAutoPlay();
+        stopAutoRewind();
         currentTextInputCoords = coords;
 
         const container = canvas.parentElement;
@@ -241,7 +185,7 @@ document.addEventListener('DOMContentLoaded', () => {
             appState.strokes.push({
                 type: 'text',
                 color: appState.paintColor || '#ef4444',
-                fontSize: fontSizeMap[appState.paintWidth] || 20,
+                fontSize: toImagePx(fontSizeMap[appState.paintWidth] || 20),
                 text: txt,
                 points: [{ x: currentTextInputCoords.x, y: currentTextInputCoords.y }]
             });
@@ -295,6 +239,7 @@ document.addEventListener('DOMContentLoaded', () => {
     }
     if (canvasTextInput) {
         canvasTextInput.addEventListener('keydown', (e) => {
+            if (e.isComposing || e.keyCode === 229) return; // 日本語変換の確定 Enter は無視
             if (e.key === 'Enter') {
                 e.preventDefault();
                 confirmTextInput();
@@ -394,38 +339,11 @@ document.addEventListener('DOMContentLoaded', () => {
         });
     }
 
-    // === REAL-TIME P&L UPDATE on input changes ===
-    if (priceInput) priceInput.addEventListener('input', () => updatePLDisplay());
-    if (sellInput) sellInput.addEventListener('input', () => updatePLDisplay());
-    if (buyInput) buyInput.addEventListener('input', () => updatePLDisplay());
-
-    const sellDecBtn = document.getElementById('sellDec');
-    const sellIncBtn = document.getElementById('sellInc');
-    const buyDecBtn = document.getElementById('buyDec');
-    const buyIncBtn = document.getElementById('buyInc');
-
-    function adjustPosition(inputEl, delta) {
-        if (!inputEl) return;
-        let val = parseInt(inputEl.value) || 0;
-        val += delta;
-        if (val < 0) val = 0;
-        inputEl.value = val;
-        updatePLDisplay();
-    }
-
-    if (sellDecBtn) sellDecBtn.addEventListener('click', () => adjustPosition(sellInput, -100));
-    if (sellIncBtn) sellIncBtn.addEventListener('click', () => adjustPosition(sellInput, 100));
-    if (buyDecBtn) buyDecBtn.addEventListener('click', () => adjustPosition(buyInput, -100));
-    if (buyIncBtn) buyIncBtn.addEventListener('click', () => adjustPosition(buyInput, 100));
-
     // Step Control
     if (stepDecBtn) stepDecBtn.addEventListener('click', () => adjustStep(-1));
     if (stepIncBtn) stepIncBtn.addEventListener('click', () => adjustStep(1));
     if (stepSizeInput) stepSizeInput.addEventListener('change', (e) => {
-        let val = parseInt(e.target.value);
-        if (val < 1) val = 1;
-        appState.stepSize = val;
-        drawCanvas();
+        setStepSize(parseInt(e.target.value) || 1);
     });
 
     function adjustSpeed(delta) {
@@ -437,7 +355,6 @@ document.addEventListener('DOMContentLoaded', () => {
 
         // 再生中なら新しいスピードでタイマーを再起動
         if (appState.autoPlayInterval) {
-            stopAutoPlay();
             startAutoPlay(true);
         } else if (appState.autoRewindInterval) {
             stopAutoRewind();
@@ -457,7 +374,6 @@ document.addEventListener('DOMContentLoaded', () => {
 
             // 再生中なら新しいスピードでタイマーを再起動
             if (appState.autoPlayInterval) {
-                stopAutoPlay();
                 startAutoPlay(true);
             } else if (appState.autoRewindInterval) {
                 stopAutoRewind();
@@ -541,20 +457,25 @@ document.addEventListener('DOMContentLoaded', () => {
 
     // Keyboard shortcuts
     document.addEventListener('keydown', (e) => {
-        if (['INPUT', 'SELECT', 'TEXTAREA', 'BUTTON'].includes(e.target.tagName)) return;
+        const tag = e.target.tagName;
+        if (['INPUT', 'SELECT', 'TEXTAREA'].includes(tag)) return;
+        // ボタンにフォーカスがある時の Space / Enter はボタン自身の動作に任せる (二重発火防止)
+        if (tag === 'BUTTON' && (e.key === ' ' || e.key === 'Enter')) return;
         if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'z') {
             if (appState.strokes.length) { e.preventDefault(); appState.strokes.pop(); drawCanvas(); }
             return;
         }
 
         if (e.key === 'ArrowRight' || e.key === ' ') {
-            if (appState.image && !appState.isFinished && !appState.isCalibrating && !appState.isPriceCalibrating && nextBtn && !nextBtn.disabled) {
+            if (appState.image && nextBtn && !nextBtn.disabled) {
                 e.preventDefault();
+                // 押しっぱなしの時はアニメーションを待ち、右端では次の画像へ飛ばさない
+                if (e.repeat && (appState.animating || appState.isFinished)) return;
                 handleNextDay();
             }
         }
         if (e.key === 'ArrowLeft') {
-            if (appState.image && !appState.isFinished && appState.currentStep > 0) {
+            if (appState.image && prevBtn && !prevBtn.disabled) {
                 e.preventDefault();
                 handlePrevDay();
             }
@@ -562,10 +483,8 @@ document.addEventListener('DOMContentLoaded', () => {
         if (e.key === 'Escape') {
             if (isTextInputOpen()) cancelTextInput();
             else if (appState.paintTool === 'text') setPaintTool('pencil');
-            if (appState.isCalibrating) cancelCandleCalibration();
-            if (appState.isPriceCalibrating) cancelPriceCalibration();
-            if (appState.autoPlayInterval) stopAutoPlay();
-            if (appState.autoRewindInterval) stopAutoRewind();
+            stopAutoPlay();
+            stopAutoRewind();
         }
     });
 
@@ -614,11 +533,7 @@ document.addEventListener('DOMContentLoaded', () => {
         // 1本指スワイプ移動（パン）
         isOneFingerPan: false,
         touch1Start: { x: 0, y: 0, time: 0 },
-        touch1Last: { x: 0, y: 0 },
-        totalPanDist: 0,
-
-        // クールダウン（ピンチ・パン後のクリックやめくり誤爆防止）
-        ignoreClicksUntil: 0
+        touch1Last: { x: 0, y: 0 }
     };
 
     const mousePanState = {
@@ -626,8 +541,7 @@ document.addEventListener('DOMContentLoaded', () => {
         startX: 0,
         startY: 0,
         startScrollLeft: 0,
-        startScrollTop: 0,
-        hasMoved: false
+        startScrollTop: 0
     };
 
     function handleTouchStart(e) {
@@ -639,8 +553,7 @@ document.addEventListener('DOMContentLoaded', () => {
 
             // 1本指操作を安全にキャンセル
             if (appState.isDraggingMask) {
-                appState.isDraggingMask = false;
-                syncMaskState();
+                endMaskDrag();
             }
             if (appState.isPainting) {
                 appState.isPainting = false;
@@ -685,7 +598,6 @@ document.addEventListener('DOMContentLoaded', () => {
             const t = e.touches[0];
             gestureState.touch1Start = { x: t.clientX, y: t.clientY, time: Date.now() };
             gestureState.touch1Last = { x: t.clientX, y: t.clientY };
-            gestureState.totalPanDist = 0;
             gestureState.isOneFingerPan = false;
 
             const coords = screenToImageCoords(e);
@@ -705,11 +617,6 @@ document.addEventListener('DOMContentLoaded', () => {
             // マスク境界付近: マスクドラッグ優先（未完了時のみ）
             if (!appState.isFinished && Math.abs(coords.x - appState.visibleWidth) < threshold) {
                 handleCanvasMouseDown(e);
-                return;
-            }
-
-            // キャリブレーション・株価読取モード: タップ受付
-            if (appState.isCalibrating || appState.isPriceCalibrating || (appState.priceReadMode && appState.priceCalibrated)) {
                 return;
             }
 
@@ -771,7 +678,6 @@ document.addEventListener('DOMContentLoaded', () => {
             const dx = t.clientX - gestureState.touch1Last.x;
             const dy = t.clientY - gestureState.touch1Last.y;
             gestureState.touch1Last = { x: t.clientX, y: t.clientY };
-            gestureState.totalPanDist += Math.hypot(dx, dy);
 
             // マスクドラッグ中の場合
             if (appState.isDraggingMask) {
@@ -801,7 +707,6 @@ document.addEventListener('DOMContentLoaded', () => {
         if (gestureState.isPinching) {
             if (e.type === 'touchcancel' || !e.touches || e.touches.length === 0) {
                 gestureState.isPinching = false;
-                gestureState.ignoreClicksUntil = Date.now() + 300;
             }
             return;
         }
@@ -827,10 +732,6 @@ document.addEventListener('DOMContentLoaded', () => {
             const dy = touch.clientY - gestureState.touch1Start.y;
             const dt = Date.now() - gestureState.touch1Start.time;
 
-            if (gestureState.totalPanDist > 10) {
-                gestureState.ignoreClicksUntil = Date.now() + 200;
-            }
-
             // ズームインして画像をパン移動している最中はフリックめくり誤爆を防ぐ
             const container = canvas.parentElement;
             const isZoomedPan = !appState.isAutoFit && container && (container.scrollWidth > container.clientWidth + 4);
@@ -838,15 +739,15 @@ document.addEventListener('DOMContentLoaded', () => {
             // 素早いフリック操作のみ「めくり」を発動（ゆっくりドラッグした場合は画像移動のみ）
             const isHorizontalFlick = !isZoomedPan && dt < 350 && Math.abs(dx) > 50 && Math.abs(dx) > Math.abs(dy) * 1.5 && (Math.abs(dx) / dt > 0.35);
 
-            if (isHorizontalFlick && !appState.isCalibrating && !appState.isPriceCalibrating) {
+            if (isHorizontalFlick) {
                 if (dx < 0) {
                     // 左フリック: 次の日
-                    if (!appState.isFinished && nextBtn && !nextBtn.disabled) {
+                    if (nextBtn && !nextBtn.disabled) {
                         handleNextDay();
                     }
                 } else {
                     // 右フリック: 前の日
-                    if (appState.currentStep > 0 && prevBtn && !prevBtn.disabled) {
+                    if (prevBtn && !prevBtn.disabled) {
                         handlePrevDay();
                     }
                 }
@@ -855,7 +756,6 @@ document.addEventListener('DOMContentLoaded', () => {
     }
 
     // Canvas event handlers
-    canvas.addEventListener('click', handleCanvasClick);
     canvas.addEventListener('mousemove', handleCanvasMouseMove);
     canvas.addEventListener('mousedown', handleCanvasMouseDown);
     window.addEventListener('mouseup', handleCanvasMouseUp);
@@ -918,35 +818,70 @@ document.addEventListener('DOMContentLoaded', () => {
         });
     }
 
+    // 今のマスク位置から、カウント・完了状態・ボタンを更新する
     function syncMaskState() {
-        const minVisible = appState.stepSize * 2;
-        const rawSteps = (appState.visibleWidth - minVisible) / appState.stepSize;
-        appState.currentStep = Math.max(0, Math.floor(rawSteps));
+        const rawSteps = (appState.visibleWidth - getMinVisible()) / appState.stepSize;
+        appState.currentStep = Math.max(0, Math.floor(rawSteps + 1e-6));
+        updateStepLabel();
+        appState.isFinished = appState.visibleWidth >= appState.totalWidth;
+        updateNavButtons();
+    }
+
+    function endMaskDrag() {
+        appState.isDraggingMask = false;
+        if (!appState.wasDraggingMask) return; // 触れただけなら何も変えない
+        // 離した位置を新しい基準にする (足に合わせて微調整した位置を保つ)
+        if (appState.visibleWidth < appState.totalWidth) appState.gridOrigin = appState.visibleWidth;
+        syncMaskState();
+    }
+
+    // ==========================================
+    //  STEP POSITION - めくり位置の計算
+    // ==========================================
+    function getMinVisible() {
+        return appState.stepSize * 2;
+    }
+
+    // 位置は毎回「基準 + 送り幅 x 整数」で求め、端やアニメ途中から動かしてもズレないようにする
+    function nextStopFrom(x) {
+        const n = Math.floor((x - appState.gridOrigin) / appState.stepSize + 1e-6) + 1;
+        return Math.min(appState.totalWidth, appState.gridOrigin + n * appState.stepSize);
+    }
+
+    function prevStopFrom(x) {
+        const n = Math.ceil((x - appState.gridOrigin) / appState.stepSize - 1e-6) - 1;
+        return Math.max(getMinVisible(), appState.gridOrigin + n * appState.stepSize);
+    }
+
+    function updateStepLabel() {
         if (currentStepEl) currentStepEl.textContent = appState.currentStep;
+    }
 
-        if (prevBtn) prevBtn.disabled = appState.visibleWidth <= minVisible;
-        if (nextBtn) nextBtn.disabled = appState.visibleWidth >= appState.totalWidth;
+    function canGoToNextImage() {
+        return appState.loopMode !== null || appState.imageFileIndex + 1 < appState.imageFiles.length;
+    }
 
-        if (appState.visibleWidth >= appState.totalWidth) {
-            appState.visibleWidth = appState.totalWidth;
-            finishGame();
-        } else {
-            appState.isFinished = false;
-            if (autoPlayBtn) autoPlayBtn.disabled = false;
-        }
+    function updateNavButtons() {
+        if (!appState.image) return;
+        const atEnd = appState.isFinished && !canGoToNextImage();
+        if (prevBtn) prevBtn.disabled = appState.visibleWidth <= getMinVisible();
+        if (nextBtn) nextBtn.disabled = atEnd;
+        if (autoPlayBtn) autoPlayBtn.disabled = atEnd;
+    }
+
+    // 画面上で size px に見える太さを画像座標に直す (縮小表示でも細くなりすぎないように)
+    function toImagePx(size) {
+        return size / Math.min(1, computeFitScale());
     }
 
     function handleCanvasMouseMove(e) {
         if (!appState.image) return;
         const coords = screenToImageCoords(e);
-        appState.mouseX = coords.x;
-        appState.mouseY = coords.y;
 
         // PC マウスドラッグ移動の処理
         if (mousePanState.isPanning) {
             const dx = e.clientX - mousePanState.startX;
             const dy = e.clientY - mousePanState.startY;
-            if (Math.hypot(dx, dy) > 5) mousePanState.hasMoved = true;
             const container = canvas.parentElement;
             if (container) {
                 container.scrollLeft = mousePanState.startScrollLeft - dx;
@@ -966,7 +901,7 @@ document.addEventListener('DOMContentLoaded', () => {
             appState.wasDraggingMask = true; // Mark as dragged
             syncMaskState();
             requestDrawCanvas();
-            return; // Skip other hover checks (crosshair etc.) during drag
+            return; // Skip other hover checks during drag
         }
 
         // --- Cursor Hover Logic ---
@@ -1008,11 +943,6 @@ document.addEventListener('DOMContentLoaded', () => {
             // Revert to default or crosshair
             updateCursorStyle();
         }
-
-        if (appState.priceReadMode || appState.isPriceCalibrating || appState.isCalibrating) {
-            appState.showCrosshair = true;
-            requestDrawCanvas();
-        }
     }
 
     function handleCanvasMouseDown(e) {
@@ -1033,7 +963,6 @@ document.addEventListener('DOMContentLoaded', () => {
                 mousePanState.startY = e.clientY;
                 mousePanState.startScrollLeft = container.scrollLeft;
                 mousePanState.startScrollTop = container.scrollTop;
-                mousePanState.hasMoved = false;
                 canvas.style.cursor = 'grabbing';
             }
             return;
@@ -1042,6 +971,9 @@ document.addEventListener('DOMContentLoaded', () => {
         // Start dragging if close to the edge (ペイント・移動中はマスクより優先)
         if (!appState.isFinished && !appState.paintColor && !(appState.paintTool === 'move' && appState.strokes.length > 0) && Math.abs(coords.x - appState.visibleWidth) < threshold) {
             if (isTextInputOpen()) closeTextInput();
+            stopAutoPlay();
+            stopAutoRewind();
+            settleSlide();
             appState.isDraggingMask = true;
             canvas.style.cursor = 'ew-resize';
             if (e.cancelable) e.preventDefault(); // Prevent text selection
@@ -1061,7 +993,7 @@ document.addEventListener('DOMContentLoaded', () => {
         }
 
         // PC マウスドラッグによるパン移動（ペイントなし・マスク端なし時）
-        if (!e.touches && !appState.paintColor && !appState.isCalibrating && !appState.isPriceCalibrating && !appState.priceReadMode) {
+        if (!e.touches && !appState.paintColor) {
             const container = canvas.parentElement;
             if (container) {
                 mousePanState.isPanning = true;
@@ -1069,7 +1001,6 @@ document.addEventListener('DOMContentLoaded', () => {
                 mousePanState.startY = e.clientY;
                 mousePanState.startScrollLeft = container.scrollLeft;
                 mousePanState.startScrollTop = container.scrollTop;
-                mousePanState.hasMoved = false;
                 canvas.style.cursor = 'grabbing';
             }
         }
@@ -1097,7 +1028,7 @@ document.addEventListener('DOMContentLoaded', () => {
                 type: tool === 'pencil' ? 'pen' : tool,
                 fill: appState.paintFill,
                 color: appState.paintColor,
-                lineWidth: appState.paintWidth || 2,
+                lineWidth: toImagePx(appState.paintWidth || 2),
                 points: [{ x: coords.x, y: coords.y }]
             };
         } else if (isTextInputOpen()) {
@@ -1115,8 +1046,7 @@ document.addEventListener('DOMContentLoaded', () => {
             drawCanvas();
         }
         if (appState.isDraggingMask) {
-            appState.isDraggingMask = false;
-            syncMaskState();
+            endMaskDrag();
             updateCursorStyle(); // Revert cursor
             drawCanvas();
         }
@@ -1134,9 +1064,6 @@ document.addEventListener('DOMContentLoaded', () => {
 
     function handleCanvasMouseLeave() {
         appState.movingStroke = null;
-        appState.showCrosshair = false;
-        appState.mouseX = -1;
-        appState.mouseY = -1;
         if (appState.isPainting) {
             appState.isPainting = false;
             if (appState.currentStroke) {
@@ -1145,249 +1072,21 @@ document.addEventListener('DOMContentLoaded', () => {
                 appState.currentStroke = null;
             }
         }
-        if (appState.priceReadMode || appState.isPriceCalibrating || appState.isCalibrating || appState.paintColor) {
+        if (appState.paintColor) {
             drawCanvas();
-        }
-    }
-
-    // ==========================================
-    //  CANVAS CLICK ROUTER
-    // ==========================================
-    function handleCanvasClick(e) {
-        if (Date.now() < gestureState.ignoreClicksUntil) return;
-        if (gestureState.totalPanDist > 10) return;
-        if (mousePanState.hasMoved) {
-            mousePanState.hasMoved = false;
-            return;
-        }
-        if (appState.wasDraggingMask) {
-            appState.wasDraggingMask = false;
-            return;
-        }
-
-        const coords = screenToImageCoords(e);
-
-        if (appState.isCalibrating) {
-            handleCandleCalibrationClick(coords);
-            return;
-        }
-        if (appState.isPriceCalibrating) {
-            handlePriceCalibrationClick(coords);
-            return;
-        }
-        if (appState.priceReadMode && appState.priceCalibrated && !appState.isFinished) {
-            handlePriceReadClick(coords);
-            return;
         }
     }
 
     // ==========================================
     //  CANDLE WIDTH CALIBRATION
     // ==========================================
-    function handleCandleCalibrationClick(coords) {
-        appState.calibrationClicks.push(coords.x);
-
-        if (appState.calibrationClicks.length === 1) {
-            if (calibrateStatus) {
-                calibrateStatus.textContent = '✅ 1本目OK！次のローソク足の中心をクリック';
-                calibrateStatus.className = 'calibrate-status step1';
-            }
-            drawCanvas();
-        } else if (appState.calibrationClicks.length >= 2) {
-            const x1 = appState.calibrationClicks[0];
-            const x2 = appState.calibrationClicks[1];
-            const candleWidth = Math.abs(x2 - x1);
-
-            if (candleWidth < 3) {
-                if (calibrateStatus) {
-                    calibrateStatus.textContent = '⚠️ 幅が小さすぎます。もう一度やり直してください';
-                    calibrateStatus.className = 'calibrate-status error';
-                }
-                appState.calibrationClicks = [];
-                return;
-            }
-
-            appState.candleWidth = candleWidth;
-            appState.stepSize = Math.round(candleWidth);
-            if (stepSizeInput) stepSizeInput.value = appState.stepSize;
-
-            appState.isCalibrating = false;
-            appState.calibrationClicks = [];
-            updateCursorStyle();
-
-            if (calibrateBtn) {
-                calibrateBtn.textContent = '📏 再計測';
-                calibrateBtn.classList.remove('calibrating');
-            }
-            if (calibrateStatus) {
-                calibrateStatus.textContent = `✅ ローソク足幅: ${appState.stepSize}px に設定完了！`;
-                calibrateStatus.className = 'calibrate-status success';
-            }
-
-            const initialVisible = appState.stepSize * 2;
-            appState.maxSteps = Math.floor((appState.totalWidth - initialVisible) / appState.stepSize);
-            drawCanvas();
-        }
-    }
-
-    function startCalibration() {
-        if (!appState.image) { alert('先に画像をアップロードしてください'); return; }
-        if (appState.isPriceCalibrating) cancelPriceCalibration();
-        if (appState.isCalibrating) { cancelCandleCalibration(); return; }
-
-        appState.isCalibrating = true;
-        appState.calibrationClicks = [];
-        canvas.style.cursor = 'crosshair';
-
-        if (calibrateBtn) {
-            calibrateBtn.textContent = '❌ キャンセル';
-            calibrateBtn.classList.add('calibrating');
-        }
-        if (calibrateStatus) {
-            calibrateStatus.textContent = '👆 隣り合うローソク足の中心を2本クリックしてください';
-            calibrateStatus.className = 'calibrate-status active';
-        }
-        drawCanvas();
-    }
-
-    function cancelCandleCalibration() {
-        appState.isCalibrating = false;
-        appState.calibrationClicks = [];
-        updateCursorStyle();
-        if (calibrateBtn) {
-            calibrateBtn.textContent = appState.candleWidth ? '📏 再計測' : '📏 ローソク足幅を計測';
-            calibrateBtn.classList.remove('calibrating');
-        }
-        if (calibrateStatus) {
-            calibrateStatus.textContent = appState.candleWidth ? `✅ ローソク足幅: ${appState.stepSize}px` : '';
-            calibrateStatus.className = appState.candleWidth ? 'calibrate-status success' : 'calibrate-status';
-        }
-        drawCanvas();
-    }
-
-    // ==========================================
-    //  PRICE AXIS CALIBRATION
-    // ==========================================
-    function startPriceCalibration() {
-        if (!appState.image) { alert('先に画像をアップロードしてください'); return; }
-        if (appState.isCalibrating) cancelCandleCalibration();
-        if (appState.isPriceCalibrating) { cancelPriceCalibration(); return; }
-
-        appState.isPriceCalibrating = true;
-        appState.priceCalibrationStep = 1;
-        appState.priceCalPoints = [];
-        canvas.style.cursor = 'crosshair';
-
-        if (priceCalibrateBtn) {
-            priceCalibrateBtn.textContent = '❌ キャンセル';
-            priceCalibrateBtn.classList.add('calibrating');
-        }
-        if (priceCalibrateStatus) {
-            priceCalibrateStatus.textContent = '👆 1つ目の基準価格の位置をチャート上でクリック';
-            priceCalibrateStatus.className = 'calibrate-status active';
-        }
-        drawCanvas();
-    }
-
-    function cancelPriceCalibration() {
-        appState.isPriceCalibrating = false;
-        appState.priceCalibrationStep = 0;
-        appState.priceCalPoints = [];
-        updateCursorStyle();
-        if (priceCalibrateBtn) {
-            priceCalibrateBtn.textContent = appState.priceCalibrated ? '💰 再計測' : '💰 価格軸を設定';
-            priceCalibrateBtn.classList.remove('calibrating');
-        }
-        if (priceCalibrateStatus) {
-            priceCalibrateStatus.textContent = appState.priceCalibrated ? '✅ 価格軸設定済み' : '';
-            priceCalibrateStatus.className = appState.priceCalibrated ? 'calibrate-status success' : 'calibrate-status';
-        }
-        drawCanvas();
-    }
-
-    function handlePriceCalibrationClick(coords) {
-        if (appState.priceCalibrationStep === 1) {
-            const priceStr = prompt('この位置の価格を入力してください (例: 1000):');
-            if (priceStr === null || priceStr.trim() === '') return;
-            const price = parseFloat(priceStr.replace(/,/g, ''));
-            if (isNaN(price)) { alert('有効な数値を入力してください'); return; }
-
-            appState.priceCalPoints.push({ y: coords.y, price: price });
-            appState.priceCalibrationStep = 2;
-
-            if (priceCalibrateStatus) {
-                priceCalibrateStatus.textContent = `✅ 1点目: ¥${price.toLocaleString()} | 👆 2つ目の基準価格をクリック`;
-                priceCalibrateStatus.className = 'calibrate-status step1';
-            }
-            drawCanvas();
-
-        } else if (appState.priceCalibrationStep === 2) {
-            const priceStr = prompt('この位置の価格を入力してください (例: 2000):');
-            if (priceStr === null || priceStr.trim() === '') return;
-            const price = parseFloat(priceStr.replace(/,/g, ''));
-            if (isNaN(price)) { alert('有効な数値を入力してください'); return; }
-
-            appState.priceCalPoints.push({ y: coords.y, price: price });
-
-            const dy = Math.abs(appState.priceCalPoints[0].y - appState.priceCalPoints[1].y);
-            if (dy < 5) {
-                alert('2つの点が近すぎます。Y座標が異なる位置をクリックしてください');
-                appState.priceCalPoints.pop();
-                return;
-            }
-
-            // Calibration complete!
-            appState.isPriceCalibrating = false;
-            appState.priceCalibrationStep = 0;
-            appState.priceCalibrated = true;
-            appState.priceReadMode = true;
-            updateCursorStyle();
-
-            if (priceCalibrateBtn) {
-                priceCalibrateBtn.textContent = '💰 再計測';
-                priceCalibrateBtn.classList.remove('calibrating');
-            }
-            if (priceCalibrateStatus) {
-                const p1 = appState.priceCalPoints[0];
-                const p2 = appState.priceCalPoints[1];
-                priceCalibrateStatus.textContent = `✅ 設定完了！ ¥${p1.price.toLocaleString()} ↔ ¥${p2.price.toLocaleString()}`;
-                priceCalibrateStatus.className = 'calibrate-status success';
-            }
-            if (priceReadModeToggle) {
-                priceReadModeToggle.checked = true;
-                priceReadModeToggle.disabled = false;
-            }
-            drawCanvas();
-        }
-    }
 
     // ==========================================
     //  PRICE READING FROM CLICK
     // ==========================================
-    function yToPrice(imageY) {
-        if (!appState.priceCalibrated || appState.priceCalPoints.length < 2) return null;
-        const p1 = appState.priceCalPoints[0];
-        const p2 = appState.priceCalPoints[1];
-        const price = p1.price + (imageY - p1.y) * (p2.price - p1.price) / (p2.y - p1.y);
-        return Math.round(price);
-    }
-
-    function handlePriceReadClick(coords) {
-        const price = yToPrice(coords.y);
-        if (price === null) return;
-
-        if (priceInput) {
-            priceInput.value = price;
-            priceInput.classList.add('price-flash');
-            setTimeout(() => priceInput.classList.remove('price-flash'), 500);
-        }
-        // Immediately update P&L with new price
-        updatePLDisplay();
-        drawCanvas();
-    }
 
     function updateCursorStyle() {
-        if (appState.paintColor || appState.isCalibrating || appState.isPriceCalibrating || appState.priceReadMode) {
+        if (appState.paintColor) {
             canvas.style.cursor = appState.paintTool === 'text' ? 'text' : 'crosshair';
         } else {
             canvas.style.cursor = 'grab';
@@ -1472,10 +1171,17 @@ document.addEventListener('DOMContentLoaded', () => {
     }
 
     function adjustStep(delta) {
-        let newVal = appState.stepSize + delta;
-        if (newVal < 1) newVal = 1;
-        appState.stepSize = newVal;
-        if (stepSizeInput) stepSizeInput.value = newVal;
+        setStepSize(appState.stepSize + delta);
+    }
+
+    function setStepSize(val) {
+        settleSlide();
+        appState.stepSize = Math.max(1, Math.min(200, val));
+        if (stepSizeInput) stepSizeInput.value = appState.stepSize;
+        if (!appState.image) return;
+        // 今の位置を基準に、新しい送り幅でめくれるようにする
+        if (appState.visibleWidth < appState.totalWidth) appState.gridOrigin = appState.visibleWidth;
+        updateNavButtons();
         drawCanvas();
     }
 
@@ -1488,6 +1194,16 @@ document.addEventListener('DOMContentLoaded', () => {
             appState.animationFrameId = null;
         }
         appState.animating = false;
+        appState.slideTarget = null;
+    }
+
+    // アニメーション途中なら、到達位置まで一気に進めて終わらせる
+    function settleSlide() {
+        const target = appState.slideTarget;
+        cancelSlideAnimation();
+        if (target === null) return;
+        appState.visibleWidth = target;
+        if (target >= appState.totalWidth) finishGame();
     }
 
     function isImageFile(f) {
@@ -1496,26 +1212,7 @@ document.addEventListener('DOMContentLoaded', () => {
         return /\.(jpe?g|png|gif|webp|bmp|svg|avif|heic|heif)$/i.test(f.name || '');
     }
 
-    function handleFolderUpload(e) {
-        const files = Array.from(e.target.files).filter(isImageFile);
-        e.target.value = '';
-        if (files.length === 0) return;
-
-        // Sort by path or filename logically
-        files.sort((a, b) => {
-            const pathA = a.webkitRelativePath || a.name;
-            const pathB = b.webkitRelativePath || b.name;
-            return pathA.localeCompare(pathB, undefined, { numeric: true });
-        });
-
-        appState.imageFiles = files;
-        appState.imageFileIndex = 0;
-        updateImageNavUI();
-        loadImageAt(0);
-    }
-
-    // 画像ファイルを個別選択した場合（複数可）
-    function handleImageFileSelect(e) {
+    function handleFilesSelected(e) {
         const files = Array.from(e.target.files).filter(isImageFile);
         e.target.value = '';
         if (files.length === 0) return;
@@ -1526,19 +1223,31 @@ document.addEventListener('DOMContentLoaded', () => {
             return pathA.localeCompare(pathB, undefined, { numeric: true });
         });
 
+        stopAutoPlay();
+        stopAutoRewind();
         appState.imageFiles = files;
-        appState.imageFileIndex = 0;
-        updateImageNavUI();
         loadImageAt(0);
     }
 
+    // 画像を切り替える。読み込み後、自動めくり中のままなら再生を続ける
     function loadImageAt(index) {
-        const files = appState.imageFiles;
-        if (index < 0 || index >= files.length) return;
+        const file = appState.imageFiles[index];
+        if (!file) return;
+        appState.imageFileIndex = index;
+        updateImageNavUI();
         const token = ++appState.loadToken;
-        loadImageFile(files[index], img => {
+        appState.isLoadingImage = true;
+        loadImageFile(file, img => {
             if (token !== appState.loadToken) return; // 古い読み込みは破棄
-            initGame(img);
+            appState.isLoadingImage = false;
+            initGame(img, file);
+            if (appState.autoPlaying) scheduleAutoPlayRestart();
+        }, () => {
+            if (token !== appState.loadToken) return;
+            appState.isLoadingImage = false;
+            const wasPlaying = appState.autoPlaying;
+            stopAutoPlay();
+            alert('画像を読み込めませんでした' + (wasPlaying ? '。自動めくりを停止しました' : '') + ': ' + file.name);
         });
     }
 
@@ -1550,7 +1259,7 @@ document.addEventListener('DOMContentLoaded', () => {
         img.onerror = () => {
             URL.revokeObjectURL(url);
             console.error('画像の読み込みに失敗しました:', file && file.name);
-            if (onFail) onFail(); else alert('画像を読み込めませんでした: ' + (file && file.name));
+            onFail();
         };
         img.src = url;
     }
@@ -1558,11 +1267,9 @@ document.addEventListener('DOMContentLoaded', () => {
     function navigateImage(delta) {
         const newIndex = appState.imageFileIndex + delta;
         if (newIndex < 0 || newIndex >= appState.imageFiles.length) return;
-        cancelSlideAnimation();
+        settleSlide();
         stopAutoPlay();
         stopAutoRewind();
-        appState.imageFileIndex = newIndex;
-        updateImageNavUI();
         loadImageAt(newIndex);
     }
 
@@ -1575,122 +1282,61 @@ document.addEventListener('DOMContentLoaded', () => {
         if (nextImageBtn) nextImageBtn.disabled = idx >= total - 1;
     }
 
-    function initGame(img, keepAutoPlay = false) {
+    // 描いた線は画像ファイルごとに覚えておき、同じ画像に戻った時に復元する
+    const strokesByFile = new WeakMap();
+
+    function initGame(img, file) {
         cancelSlideAnimation();
         closeTextInput();
-        appState.image = img;
-        appState.totalWidth = img.width;
-        appState.height = img.height;
-        appState.sourceCanvas = null;
-        appState.sourceCtx = null;
+        stopAutoRewind();
 
-        appState.stepSize = (stepSizeInput && parseInt(stepSizeInput.value)) || 23;
-        const initialVisible = appState.stepSize * 2;
-        appState.visibleWidth = initialVisible;
-        appState.currentStep = 0;
-        appState.maxSteps = Math.floor((img.width - initialVisible) / appState.stepSize);
-
-        appState.history = [];
-        appState.isFinished = false;
-        appState.candleWidth = null;
-        appState.isCalibrating = false;
-        appState.calibrationClicks = [];
-        appState.isPriceCalibrating = false;
-        appState.priceCalibrationStep = 0;
-        appState.priceCalPoints = [];
-        appState.priceCalibrated = false;
-        appState.priceReadMode = false;
-        appState.showCrosshair = false;
-
-        // Reset PL
-        appState.avgSellPrice = 0;
-        appState.avgBuyPrice = 0;
-        appState.accRealizedPL = 0;
-        appState.prevSellPos = 0;
-        appState.prevBuyPos = 0;
-
-        // Reset Paint State
-        appState.strokes = [];
+        if (appState.imageFile) strokesByFile.set(appState.imageFile, appState.strokes);
+        const isSameImage = appState.image === img;
+        appState.imageFile = file;
+        appState.strokes = strokesByFile.get(file) || [];
         appState.currentStroke = null;
         appState.movingStroke = null;
         appState.isPainting = false;
+        appState.isDraggingMask = false;
 
-        // Reset UI inputs
-        if (sellInput) sellInput.value = 0;
-        if (buyInput) buyInput.value = 0;
-        if (priceInput) priceInput.value = "";
-        if (techniqueSelect) techniqueSelect.value = "";
-        if (historyList) historyList.innerHTML = "";
+        appState.image = img;
+        appState.totalWidth = img.width;
+        appState.height = img.height;
 
-        if (nextBtn) nextBtn.disabled = false;
-        if (prevBtn) prevBtn.disabled = true;
-        if (autoPlayBtn) {
-            autoPlayBtn.disabled = false;
-            if (!keepAutoPlay) {
-                stopAutoPlay();
-            } else if (appState.autoPlayInterval) {
-                autoPlayBtn.textContent = '停止';
-                autoPlayBtn.classList.add('playing');
-            }
-        }
-        if (autoRewindBtn) {
-            autoRewindBtn.disabled = false;
-            stopAutoRewind();
-        }
         if (messageEl) messageEl.style.display = 'none';
         canvas.parentElement.classList.add('has-image');
 
-        // コンテナのレイアウト確定後にPC・スマホ・タブレット共通で画像全体が収まる倍率を計算
-        appState.isAutoFit = true;
-        appState.scale = computeFitScale(img);
-        if (zoomLevelInput) zoomLevelInput.value = Math.round(appState.scale * 100);
+        // 画像全体が収まる倍率にする (同じ画像の繰り返し中は手動ズームを保つ)
+        if (!isSameImage || appState.isAutoFit) {
+            appState.isAutoFit = true;
+            appState.scale = computeFitScale(img);
+            if (zoomLevelInput) zoomLevelInput.value = Math.round(appState.scale * 100);
+        }
 
-        if (calibrateBtn) {
-            calibrateBtn.textContent = '📏 ローソク足幅を計測';
-            calibrateBtn.classList.remove('calibrating');
-            calibrateBtn.disabled = false;
-        }
-        if (calibrateStatus) {
-            calibrateStatus.textContent = '💡 最初にローソク足の幅を計測すると、1本ずつ正確にめくれます';
-            calibrateStatus.className = 'calibrate-status hint';
-        }
-        if (priceCalibrateBtn) {
-            priceCalibrateBtn.textContent = '💰 価格軸を設定';
-            priceCalibrateBtn.classList.remove('calibrating');
-            priceCalibrateBtn.disabled = false;
-        }
-        if (priceCalibrateStatus) {
-            priceCalibrateStatus.textContent = '💡 価格軸を設定すると、クリックで株価を自動読み取りできます';
-            priceCalibrateStatus.className = 'calibrate-status hint';
-        }
-        if (priceReadModeToggle) {
-            priceReadModeToggle.checked = false;
-            priceReadModeToggle.disabled = true;
-        }
-        if (resetCurrentBtn) resetCurrentBtn.disabled = false;
-        if (loopFolderBtn) loopFolderBtn.disabled = false;
-        if (loopImageBtn) loopImageBtn.disabled = false;
-        if (maskResetBtn) maskResetBtn.disabled = false;
-        if (maskRevealBtn) maskRevealBtn.disabled = false;
+        [autoRewindBtn, resetCurrentBtn, loopFolderBtn, loopImageBtn, maskResetBtn, maskRevealBtn].forEach(btn => {
+            if (btn) btn.disabled = false;
+        });
+        updateCursorStyle();
 
-        canvas.style.cursor = 'default';
-
-        // 新しい画像読み込み時にスクロール位置を左端にリセット
+        moveMaskToStart();
         const container = canvas.parentElement;
-        if (container) {
-            container.scrollLeft = 0;
-            container.scrollTop = 0;
-        }
+        container.scrollLeft = 0;
+        if (!isSameImage) container.scrollTop = 0;
+    }
 
-        updatePLDisplay();
+    function moveMaskToStart() {
+        appState.visibleWidth = Math.min(getMinVisible(), appState.totalWidth);
+        appState.gridOrigin = getMinVisible();
+        syncMaskState();
         drawCanvas();
     }
 
-    // めくったカウントのみ0にリセット（マスク・ペイント・P&L・履歴は維持）
+    // めくったカウントのみ0にリセット（マスク・ペイントは維持）
     function resetCurrentImage() {
         if (!appState.image) return;
         appState.currentStep = 0;
-        if (currentStepEl) currentStepEl.textContent = 0;
+        updateStepLabel();
+        drawCanvas();
     }
 
     // ==========================================
@@ -1701,16 +1347,7 @@ document.addEventListener('DOMContentLoaded', () => {
         cancelSlideAnimation();
         stopAutoPlay();
         stopAutoRewind();
-        // マスクを最小位置（初期位置）に戻す
-        const minVisible = appState.stepSize * 2;
-        appState.visibleWidth = minVisible;
-        appState.currentStep = 0;
-        appState.isFinished = false;
-        if (currentStepEl) currentStepEl.textContent = 0;
-        if (prevBtn) prevBtn.disabled = true;
-        if (nextBtn) nextBtn.disabled = false;
-        if (autoPlayBtn) autoPlayBtn.disabled = false;
-        drawCanvas();
+        moveMaskToStart();
         autoScrollToCurrentPosition(true);
     }
 
@@ -1718,7 +1355,7 @@ document.addEventListener('DOMContentLoaded', () => {
         const container = canvas.parentElement;
         if (!appState.image || !container) return;
 
-        cancelSlideAnimation();
+        settleSlide();
         stopAutoPlay();
         stopAutoRewind();
 
@@ -1748,209 +1385,8 @@ document.addEventListener('DOMContentLoaded', () => {
         // マスクを表示範囲の右端に移動
         appState.visibleWidth = viewportRightX;
 
-        // 移動後の位置に合わせてステップ数を再計算
-        const minVisible = appState.stepSize * 2;
-        const rawSteps = (appState.visibleWidth - minVisible) / appState.stepSize;
-        appState.currentStep = Math.max(0, Math.floor(rawSteps));
-        if (currentStepEl) currentStepEl.textContent = appState.currentStep;
-
-        // ボタン状態の更新
-        if (prevBtn) prevBtn.disabled = appState.visibleWidth <= minVisible;
-        if (nextBtn) nextBtn.disabled = appState.visibleWidth >= appState.totalWidth;
-
-        // 完全に右端まで達した場合は完了状態にする
-        if (appState.visibleWidth >= appState.totalWidth) {
-            finishGame();
-        } else {
-            appState.isFinished = false;
-        }
-
+        syncMaskState();
         drawCanvas();
-    }
-
-    // ==========================================
-    //  P&L CALCULATION
-    // ==========================================
-
-    /**
-     * ポジション変更時にP&Lを計算（「次の日」ボタン押下時に呼び出し）
-     * - ポジション追加 → 加重平均で建値を更新
-     * - ポジション縮小 → 差分を確定損益に加算
-     */
-    function commitPositionChanges(newSell, newBuy, price) {
-        if (price <= 0) return;
-
-        // === BUY SIDE ===
-        if (newBuy > appState.prevBuyPos) {
-            // 買い増し: 加重平均で建値を更新
-            const added = newBuy - appState.prevBuyPos;
-            const totalVal = (appState.avgBuyPrice * appState.prevBuyPos) + (price * added);
-            appState.avgBuyPrice = totalVal / newBuy;
-        } else if (newBuy < appState.prevBuyPos) {
-            // 買い減少: 確定損益を計算
-            const closed = appState.prevBuyPos - newBuy;
-            const profit = closed * (price - appState.avgBuyPrice);
-            appState.accRealizedPL += profit;
-        }
-        if (newBuy === 0) appState.avgBuyPrice = 0;
-
-        // === SELL SIDE ===
-        if (newSell > appState.prevSellPos) {
-            // 売り増し: 加重平均で建値を更新
-            const added = newSell - appState.prevSellPos;
-            const totalVal = (appState.avgSellPrice * appState.prevSellPos) + (price * added);
-            appState.avgSellPrice = totalVal / newSell;
-        } else if (newSell < appState.prevSellPos) {
-            // 売り減少: 確定損益を計算
-            const closed = appState.prevSellPos - newSell;
-            const profit = closed * (appState.avgSellPrice - price);
-            appState.accRealizedPL += profit;
-        }
-        if (newSell === 0) appState.avgSellPrice = 0;
-    }
-
-    /**
-     * リアルタイムP&L表示を更新
-     * - 現在の入力値から含み損益を計算
-     * - 建値情報を表示
-     * - 合計損益を表示
-     */
-    function updatePLDisplay() {
-        const currentPrice = parseFloat(priceInput?.value) || 0;
-        const currentSell = parseInt(sellInput?.value) || 0;
-        const currentBuy = parseInt(buyInput?.value) || 0;
-
-        // --- 建値表示 ---
-        // 売りの建値（既にポジションがある場合 or 新規エントリーの場合）
-        let effectiveSellAvg = appState.avgSellPrice;
-        let effectiveBuyAvg = appState.avgBuyPrice;
-        let effectiveSellPos = appState.prevSellPos;
-        let effectiveBuyPos = appState.prevBuyPos;
-
-        // 新規追加分のプレビュー（まだcommitされていない分）
-        if (currentSell > appState.prevSellPos && currentPrice > 0) {
-            const added = currentSell - appState.prevSellPos;
-            const totalVal = (appState.avgSellPrice * appState.prevSellPos) + (currentPrice * added);
-            effectiveSellAvg = totalVal / currentSell;
-            effectiveSellPos = currentSell;
-        } else if (currentSell < appState.prevSellPos) {
-            effectiveSellPos = currentSell;
-        }
-
-        if (currentBuy > appState.prevBuyPos && currentPrice > 0) {
-            const added = currentBuy - appState.prevBuyPos;
-            const totalVal = (appState.avgBuyPrice * appState.prevBuyPos) + (currentPrice * added);
-            effectiveBuyAvg = totalVal / currentBuy;
-            effectiveBuyPos = currentBuy;
-        } else if (currentBuy < appState.prevBuyPos) {
-            effectiveBuyPos = currentBuy;
-        }
-
-        // 売り建値の表示
-        if (sellEntryRow) {
-            if (effectiveSellPos > 0 && effectiveSellAvg > 0) {
-                sellEntryRow.style.display = 'flex';
-                if (avgSellPriceEl) avgSellPriceEl.textContent = `¥${Math.round(effectiveSellAvg).toLocaleString()} × ${effectiveSellPos}`;
-            } else {
-                sellEntryRow.style.display = 'none';
-            }
-        }
-
-        // 買い建値の表示
-        if (buyEntryRow) {
-            if (effectiveBuyPos > 0 && effectiveBuyAvg > 0) {
-                buyEntryRow.style.display = 'flex';
-                if (avgBuyPriceEl) avgBuyPriceEl.textContent = `¥${Math.round(effectiveBuyAvg).toLocaleString()} × ${effectiveBuyPos}`;
-            } else {
-                buyEntryRow.style.display = 'none';
-            }
-        }
-
-        // --- 含み損益の計算 ---
-        let sellUnrealized = 0;
-        let buyUnrealized = 0;
-        let previewRealizedPL = 0;
-
-        if (currentPrice > 0) {
-            // 買いの含み損益: (現在価格 - 買い建値) × 保有数
-            if (effectiveBuyPos > 0 && effectiveBuyAvg > 0) {
-                buyUnrealized = (currentPrice - effectiveBuyAvg) * effectiveBuyPos;
-            }
-
-            // 売りの含み損益: (売り建値 - 現在価格) × 保有数
-            if (effectiveSellPos > 0 && effectiveSellAvg > 0) {
-                sellUnrealized = (effectiveSellAvg - currentPrice) * effectiveSellPos;
-            }
-
-            // ポジション縮小のプレビュー確定損益
-            if (currentBuy < appState.prevBuyPos && appState.avgBuyPrice > 0) {
-                const closed = appState.prevBuyPos - currentBuy;
-                previewRealizedPL += closed * (currentPrice - appState.avgBuyPrice);
-            }
-            if (currentSell < appState.prevSellPos && appState.avgSellPrice > 0) {
-                const closed = appState.prevSellPos - currentSell;
-                previewRealizedPL += closed * (appState.avgSellPrice - currentPrice);
-            }
-        }
-
-        const totalUnrealized = sellUnrealized + buyUnrealized;
-        const totalRealized = appState.accRealizedPL + previewRealizedPL;
-        const totalPL = totalUnrealized + totalRealized;
-
-        // --- 個別含み損益の表示 ---
-        if (sellPLRow) {
-            if (effectiveSellPos > 0 && currentPrice > 0) {
-                sellPLRow.style.display = 'flex';
-                if (sellUnrealizedPLEl) {
-                    sellUnrealizedPLEl.textContent = formatNumber(sellUnrealized);
-                    applyPLClass(sellUnrealizedPLEl, sellUnrealized);
-                }
-            } else {
-                sellPLRow.style.display = 'none';
-            }
-        }
-
-        if (buyPLRow) {
-            if (effectiveBuyPos > 0 && currentPrice > 0) {
-                buyPLRow.style.display = 'flex';
-                if (buyUnrealizedPLEl) {
-                    buyUnrealizedPLEl.textContent = formatNumber(buyUnrealized);
-                    applyPLClass(buyUnrealizedPLEl, buyUnrealized);
-                }
-            } else {
-                buyPLRow.style.display = 'none';
-            }
-        }
-
-        // --- メイン損益表示 ---
-        if (unrealizedPLEl) {
-            unrealizedPLEl.textContent = formatNumber(totalUnrealized);
-            applyPLClass(unrealizedPLEl, totalUnrealized);
-        }
-        if (realizedPLEl) {
-            realizedPLEl.textContent = formatNumber(totalRealized);
-            applyPLClass(realizedPLEl, totalRealized);
-        }
-        if (totalPLEl) {
-            totalPLEl.textContent = formatNumber(totalPL);
-            applyPLClass(totalPLEl, totalPL);
-        }
-
-        // ステップ数
-        if (currentStepEl) currentStepEl.textContent = appState.currentStep;
-    }
-
-    function formatNumber(val) {
-        const rounded = Math.round(val);
-        const sign = rounded > 0 ? '+' : '';
-        return sign + rounded.toLocaleString();
-    }
-
-    function applyPLClass(el, val) {
-        el.classList.remove('pl-plus', 'pl-minus', 'pl-zero');
-        if (val > 0) el.classList.add('pl-plus');
-        else if (val < 0) el.classList.add('pl-minus');
-        else el.classList.add('pl-zero');
     }
 
     // ==========================================
@@ -1998,10 +1434,10 @@ document.addEventListener('DOMContentLoaded', () => {
         ctx.drawImage(appState.image, 0, 0);
 
         if (!appState.isFinished) {
-            const isLightTheme = document.body.classList.contains('light-theme');
-            const maskColor = isLightTheme ? 'rgba(45, 20, 90, 1.0)' : 'rgba(30, 10, 60, 1.0)';
-            ctx.fillStyle = maskColor;
+            // 縮小表示でも読めるよう、画面上の大きさを基準に描く
+            const px = 1 / Math.min(1, scale);
 
+            ctx.fillStyle = 'rgb(30, 10, 60)';
             ctx.fillRect(
                 appState.visibleWidth, 0,
                 appState.totalWidth - appState.visibleWidth, appState.height
@@ -2011,68 +1447,31 @@ document.addEventListener('DOMContentLoaded', () => {
             ctx.shadowColor = '#4CAF50';
             ctx.shadowBlur = 8;
             ctx.strokeStyle = '#4CAF50';
-            ctx.lineWidth = 2.5;
+            ctx.lineWidth = 2.5 * px;
             ctx.beginPath();
             ctx.moveTo(appState.visibleWidth, 0);
             ctx.lineTo(appState.visibleWidth, appState.height);
             ctx.stroke();
             ctx.shadowBlur = 0;
 
-            // Day label
+            // Day label (足を隠さないようマスク側に出し、右端で入らない時だけ左側に出す)
             if (appState.currentStep > 0) {
                 const stepLabel = `Day ${appState.currentStep}`;
-                ctx.font = 'bold 12px "Helvetica Neue", Arial, sans-serif';
-                ctx.textAlign = 'right';
-                ctx.textBaseline = 'top';
+                ctx.font = `bold ${12 * px}px "Helvetica Neue", Arial, sans-serif`;
+                const pillW = ctx.measureText(stepLabel).width + 12 * px;
+                let pillX = appState.visibleWidth + 4 * px;
+                if (pillX + pillW > appState.totalWidth) pillX = appState.visibleWidth - pillW - 4 * px;
                 ctx.fillStyle = 'rgba(76, 175, 80, 0.9)';
-                const labelWidth = ctx.measureText(stepLabel).width + 12;
-                const pillX = appState.visibleWidth - labelWidth - 4;
-                ctx.beginPath();
-                roundRect(ctx, pillX, 6, labelWidth + 4, 22, 4);
+                roundRect(ctx, pillX, 6 * px, pillW, 22 * px, 4 * px);
                 ctx.fill();
                 ctx.fillStyle = '#fff';
-                ctx.fillText(stepLabel, appState.visibleWidth - 6, 10);
+                ctx.textAlign = 'left';
+                ctx.textBaseline = 'middle';
+                ctx.fillText(stepLabel, pillX + 6 * px, 17.5 * px);
             }
-
-            // Price label on green line (when calibrated)
-            if (appState.priceCalibrated) {
-                const currentPriceVal = parseFloat(priceInput?.value) || 0;
-                if (currentPriceVal > 0) {
-                    const priceLabel = `￥${currentPriceVal.toLocaleString()}`;
-                    ctx.font = 'bold 13px "Helvetica Neue", Arial, sans-serif';
-                    const pw = ctx.measureText(priceLabel).width;
-                    const px = Math.max(4, appState.visibleWidth - pw - 12);
-                    const py = appState.height - 32;
-                    ctx.fillStyle = 'rgba(16, 185, 129, 0.9)';
-                    ctx.textAlign = 'left';
-                    ctx.textBaseline = 'top';
-                    roundRect(ctx, px - 4, py - 2, pw + 12, 20, 4);
-                    ctx.fill();
-                    ctx.fillStyle = '#fff';
-                    ctx.fillText(priceLabel, px, py);
-                }
-            }
-
-            // Candle calibration markers
-            if (appState.isCalibrating && appState.calibrationClicks.length > 0) {
-                drawCandleCalibrationMarkers();
-            }
-
-            // Price calibration markers
-            if (appState.priceCalPoints.length > 0 && (appState.isPriceCalibrating || appState.priceCalibrated)) {
-                drawPriceCalibrationMarkers();
-            }
-
-            // Paint strokes predict lines
-            drawPaintStrokes();
-
-            // Crosshair + price tooltip (hide crosshair if painting)
-            if (appState.showCrosshair && appState.mouseX >= 0 && appState.mouseY >= 0 && !appState.paintColor) {
-                drawCrosshair();
-            }
-        } else {
-            drawResults();
         }
+
+        drawPaintStrokes();
 
         ctx.restore();
     }
@@ -2114,6 +1513,7 @@ document.addEventListener('DOMContentLoaded', () => {
             allStrokes.push(appState.currentStroke);
         }
 
+        ctx.textAlign = 'left'; // Day ラベル等の設定を引き継がない
         ctx.lineJoin = 'round';
         ctx.lineCap = 'round';
 
@@ -2213,6 +1613,7 @@ document.addEventListener('DOMContentLoaded', () => {
         }
         return null;
     }
+
     // ==========================================
     //  DRAWING HELPERS
     // ==========================================
@@ -2230,277 +1631,68 @@ document.addEventListener('DOMContentLoaded', () => {
         ctx.closePath();
     }
 
-    function drawCandleCalibrationMarkers() {
-        appState.calibrationClicks.forEach((x, i) => {
-            ctx.strokeStyle = '#ff6b35';
-            ctx.lineWidth = 2;
-            ctx.setLineDash([5, 5]);
-            ctx.beginPath();
-            ctx.moveTo(x, 0);
-            ctx.lineTo(x, appState.height);
-            ctx.stroke();
-            ctx.setLineDash([]);
-
-            ctx.fillStyle = '#ff6b35';
-            ctx.beginPath();
-            ctx.arc(x, appState.height / 2, 8, 0, Math.PI * 2);
-            ctx.fill();
-            ctx.fillStyle = '#fff';
-            ctx.font = 'bold 10px Arial';
-            ctx.textAlign = 'center';
-            ctx.textBaseline = 'middle';
-            ctx.fillText(String(i + 1), x, appState.height / 2);
-        });
-
-        if (appState.calibrationClicks.length === 2) {
-            const x1 = Math.min(...appState.calibrationClicks);
-            const x2 = Math.max(...appState.calibrationClicks);
-            const midY = appState.height / 2 - 30;
-
-            ctx.strokeStyle = '#ff6b35';
-            ctx.lineWidth = 2;
-            ctx.beginPath();
-            ctx.moveTo(x1, midY);
-            ctx.lineTo(x2, midY);
-            ctx.stroke();
-
-            const dist = Math.round(x2 - x1);
-            ctx.fillStyle = '#ff6b35';
-            ctx.font = 'bold 14px Arial';
-            ctx.textAlign = 'center';
-            ctx.textBaseline = 'bottom';
-            ctx.fillText(`${dist}px`, (x1 + x2) / 2, midY - 5);
-        }
-    }
-
-    function drawPriceCalibrationMarkers() {
-        appState.priceCalPoints.forEach((pt) => {
-            ctx.strokeStyle = '#8b5cf6';
-            ctx.lineWidth = 1.5;
-            ctx.setLineDash([4, 4]);
-            ctx.beginPath();
-            ctx.moveTo(0, pt.y);
-            ctx.lineTo(appState.visibleWidth, pt.y);
-            ctx.stroke();
-            ctx.setLineDash([]);
-
-            const labelText = `¥${pt.price.toLocaleString()}`;
-            ctx.font = 'bold 12px Arial';
-            const tw = ctx.measureText(labelText).width;
-
-            ctx.fillStyle = 'rgba(139, 92, 246, 0.85)';
-            roundRect(ctx, 4, pt.y - 20, tw + 12, 18, 3);
-            ctx.fill();
-            ctx.fillStyle = '#fff';
-            ctx.textAlign = 'left';
-            ctx.textBaseline = 'bottom';
-            ctx.fillText(labelText, 10, pt.y - 5);
-        });
-    }
-
-    function drawCrosshair() {
-        const mx = appState.mouseX;
-        const my = appState.mouseY;
-        if (mx > appState.visibleWidth) return;
-
-        ctx.strokeStyle = 'rgba(139, 92, 246, 0.5)';
-        ctx.lineWidth = 1;
-        ctx.setLineDash([3, 3]);
-        ctx.beginPath();
-        ctx.moveTo(0, my);
-        ctx.lineTo(appState.visibleWidth, my);
-        ctx.stroke();
-        ctx.beginPath();
-        ctx.moveTo(mx, 0);
-        ctx.lineTo(mx, appState.height);
-        ctx.stroke();
-        ctx.setLineDash([]);
-
-        if (appState.priceCalibrated) {
-            const price = yToPrice(my);
-            if (price !== null) {
-                const labelText = `¥${price.toLocaleString()}`;
-                ctx.font = 'bold 13px Arial';
-                const tw = ctx.measureText(labelText).width;
-                const tooltipX = Math.min(mx + 12, appState.visibleWidth - tw - 20);
-                const tooltipY = Math.max(my - 28, 4);
-
-                ctx.fillStyle = 'rgba(30, 30, 50, 0.85)';
-                roundRect(ctx, tooltipX, tooltipY, tw + 16, 24, 6);
-                ctx.fill();
-                ctx.strokeStyle = 'rgba(139, 92, 246, 0.6)';
-                ctx.lineWidth = 1;
-                roundRect(ctx, tooltipX, tooltipY, tw + 16, 24, 6);
-                ctx.stroke();
-
-                ctx.fillStyle = '#e2e8f0';
-                ctx.textAlign = 'left';
-                ctx.textBaseline = 'top';
-                ctx.fillText(labelText, tooltipX + 8, tooltipY + 5);
-            }
-        }
-
-        ctx.fillStyle = 'rgba(139, 92, 246, 0.8)';
-        ctx.beginPath();
-        ctx.arc(mx, my, 3, 0, Math.PI * 2);
-        ctx.fill();
-    }
-
     // ==========================================
     //  GAME LOGIC
     // ==========================================
     function handleNextDay() {
+        if (!appState.image || appState.isLoadingImage) return;
         closeTextInput();
-        if (appState.image && (appState.isFinished || appState.visibleWidth >= appState.totalWidth)) {
+        settleSlide(); // 連打・高速再生でも1回ずつ確実に進める
+        if (appState.isFinished) {
             // すでに全表示なら、次の画像を読み込んで停止（自動再生はしない）
-            goToNextImageInAutoPlay(false);
+            stopAutoPlay();
+            goToNextImage();
             return;
         }
-        if (appState.animating) return;
 
-        const currentSell = parseInt(sellInput.value) || 0;
-        const currentBuy = parseInt(buyInput.value) || 0;
-        const currentPrice = parseFloat(priceInput.value) || 0;
-
-        // Commit P&L changes
-        if (currentPrice > 0) {
-            commitPositionChanges(currentSell, currentBuy, currentPrice);
-        }
-
-        // Record History
-        const entry = {
-            step: appState.currentStep + 1,
-            xPos: appState.visibleWidth,
-            sell: currentSell,
-            buy: currentBuy,
-            price: currentPrice,
-            technique: techniqueSelect ? techniqueSelect.value : "",
-            avgSellPrice: appState.avgSellPrice,
-            avgBuyPrice: appState.avgBuyPrice,
-            realizedPL: appState.accRealizedPL
-        };
-        appState.history.push(entry);
-        addHistoryItem(entry);
-
-        // Update previous positions for next turn
-        appState.prevSellPos = currentSell;
-        appState.prevBuyPos = currentBuy;
-
-        if (prevBtn) prevBtn.disabled = false;
-
-        // もし自動もどりが動いていたら停止
         stopAutoRewind();
-
-        // Advance
-        const targetWidth = appState.visibleWidth + appState.stepSize;
+        const target = nextStopFrom(appState.visibleWidth);
         appState.currentStep++;
-
-        animateSlide(appState.visibleWidth, Math.min(targetWidth, appState.totalWidth));
+        updateStepLabel();
+        animateSlide(appState.visibleWidth, target);
     }
 
     function handlePrevDay() {
+        if (!appState.image) return;
         closeTextInput();
-        const minVisible = appState.stepSize * 2;
-        if (appState.visibleWidth <= minVisible) return;
-
-        // 進行中のスライドアニメーションがあれば即座にキャンセル
-        cancelSlideAnimation();
-
-        // 自動めくりが動いていたら停止
+        settleSlide();
         stopAutoPlay();
+        if (appState.visibleWidth <= getMinVisible()) return;
 
-        // めくり完了状態から戻る場合は完了フラグを解除
-        if (appState.isFinished) {
-            appState.isFinished = false;
-            if (nextBtn) nextBtn.disabled = false;
-            if (autoPlayBtn) autoPlayBtn.disabled = false;
-        }
+        appState.isFinished = false;
+        if (appState.currentStep > 0) appState.currentStep--;
+        updateStepLabel();
+        appState.visibleWidth = prevStopFrom(appState.visibleWidth);
 
-        // Pop last history entry and restore state
-        appState.history.pop();
-        if (historyList && historyList.firstChild) {
-            historyList.removeChild(historyList.firstChild);
-        }
-
-        if (appState.currentStep > 0) {
-            appState.currentStep--;
-        }
-
-        appState.visibleWidth -= appState.stepSize;
-        if (appState.visibleWidth <= minVisible) {
-            appState.visibleWidth = minVisible;
-        }
-
-        // Restore PL state from the last remaining history entry
-        if (appState.history.length > 0) {
-            const prev = appState.history[appState.history.length - 1];
-            appState.prevSellPos = prev.sell;
-            appState.prevBuyPos = prev.buy;
-            appState.avgSellPrice = prev.avgSellPrice || 0;
-            appState.avgBuyPrice = prev.avgBuyPrice || 0;
-            appState.accRealizedPL = prev.realizedPL || 0;
-            if (sellInput) sellInput.value = prev.sell;
-            if (buyInput) buyInput.value = prev.buy;
-            if (priceInput) priceInput.value = prev.price || "";
-        } else {
-            appState.prevSellPos = 0;
-            appState.prevBuyPos = 0;
-            appState.avgSellPrice = 0;
-            appState.avgBuyPrice = 0;
-            appState.accRealizedPL = 0;
-            if (sellInput) sellInput.value = 0;
-            if (buyInput) buyInput.value = 0;
-            if (priceInput) priceInput.value = "";
-        }
-
-        updatePLDisplay();
+        updateNavButtons();
         drawCanvas();
         autoScrollToCurrentPosition(true);
 
-        if (appState.visibleWidth <= minVisible) {
-            if (prevBtn) prevBtn.disabled = true;
-            stopAutoRewind();
-        }
+        if (appState.visibleWidth <= getMinVisible()) stopAutoRewind();
     }
-
 
     function animateSlide(fromWidth, toWidth) {
         appState.animating = true;
-        const duration = 200;
+        appState.slideTarget = toWidth;
+        updateNavButtons();
+        if (prevBtn) prevBtn.disabled = false;
+        // 自動めくりの間隔より長くならないようにする
+        const duration = appState.autoPlaying ? Math.min(200, appState.autoPlaySpeed * 0.7) : 200;
         const startTime = performance.now();
 
         function step(timestamp) {
             if (!appState.animating) return; // 外部からキャンセルされた場合は即中断
 
-            const elapsed = timestamp - startTime;
-            const progress = Math.min(elapsed / duration, 1);
-            const eased = 1 - Math.pow(1 - progress, 3);
-
-            appState.visibleWidth = fromWidth + (toWidth - fromWidth) * eased;
-            drawCanvas();
-            autoScrollToCurrentPosition(true);
-
+            const progress = Math.max(0, Math.min((timestamp - startTime) / duration, 1));
             if (progress < 1) {
+                const eased = 1 - Math.pow(1 - progress, 3);
+                appState.visibleWidth = fromWidth + (toWidth - fromWidth) * eased;
                 appState.animationFrameId = requestAnimationFrame(step);
             } else {
-                appState.animationFrameId = null;
-                appState.visibleWidth = toWidth;
-                appState.animating = false;
-
-                if (appState.visibleWidth >= appState.totalWidth) {
-                    appState.visibleWidth = appState.totalWidth;
-                    finishGame();
-                }
-
-                updatePLDisplay();
-                drawCanvas();
-                autoScrollToCurrentPosition(true);
-
-                // 価格キャリブレーション済みなら緑ラインのローソク価格を自動検出
-                if (appState.priceCalibrated) {
-                    detectAndSetCandlePrice();
-                }
+                settleSlide();
             }
+            drawCanvas();
+            autoScrollToCurrentPosition(true);
         }
 
         appState.animationFrameId = requestAnimationFrame(step);
@@ -2508,20 +1700,7 @@ document.addEventListener('DOMContentLoaded', () => {
 
     function finishGame() {
         appState.isFinished = true;
-        if (nextBtn) nextBtn.disabled = true;
-        
-        // 次の画像がある、またはループモードなら自動めくりボタンは有効なままにする
-        const hasNext = appState.imageFileIndex + 1 < appState.imageFiles.length;
-        const isLoop = appState.loopMode === 'folder' || appState.loopMode === 'image';
-        
-        if (autoPlayBtn) {
-            if (hasNext || isLoop) {
-                autoPlayBtn.disabled = false;
-            } else {
-                autoPlayBtn.disabled = true;
-            }
-        }
-        
+        updateNavButtons();
         drawCanvas();
     }
 
@@ -2538,7 +1717,7 @@ document.addEventListener('DOMContentLoaded', () => {
     }
 
     function toggleAutoPlay() {
-        if (appState.autoPlayInterval || appState.autoPlayRestartTimer) {
+        if (appState.autoPlaying) {
             stopAutoPlay();
         } else {
             startAutoPlay();
@@ -2556,93 +1735,59 @@ document.addEventListener('DOMContentLoaded', () => {
     function startAutoPlay(skipFirst = false) {
         if (!appState.image) return;
 
+        stopAutoRewind();
+        clearInterval(appState.autoPlayInterval);
+        appState.autoPlayInterval = null;
+        appState.autoPlaying = true;
+        if (autoPlayBtn) {
+            autoPlayBtn.textContent = '停止';
+            autoPlayBtn.classList.add('playing');
+        }
+        if (appState.isLoadingImage) return; // 読み込み完了後に再生が始まる
+
         // すでに完了状態の場合は、次の画像へ進んで再生を開始する
-        if (appState.isFinished || appState.visibleWidth >= appState.totalWidth) {
-            goToNextImageInAutoPlay(true);
+        if (appState.isFinished) {
+            goToNextImage();
             return;
         }
-
-        stopAutoRewind();
 
         // 最初の1回を即時実行
         if (!skipFirst) handleNextDay();
 
         appState.autoPlayInterval = setInterval(() => {
-            // 1枚のめくりが最後まで到達したら
-            if (appState.isFinished || appState.visibleWidth >= appState.totalWidth) {
-                goToNextImageInAutoPlay(true);
+            settleSlide();
+            if (appState.isFinished) {
+                goToNextImage();
                 return;
             }
             handleNextDay();
         }, appState.autoPlaySpeed);
-        if (autoPlayBtn) {
-            autoPlayBtn.textContent = '停止';
-            autoPlayBtn.classList.add('playing');
-        }
     }
 
-    /**
-     * 自動再生中や手動の「次の画像へ」で、次の画像へ切り替える内部共通ロジック
-     * @param {boolean} continueAutoPlay - 次の画像を読み込んだ後に自動再生を続けるかどうか
-     */
-    function goToNextImageInAutoPlay(continueAutoPlay = true) {
-        // タイマーを一旦停止（多重実行を防ぐ）
-        if (appState.autoPlayInterval) {
-            clearInterval(appState.autoPlayInterval);
-            appState.autoPlayInterval = null;
-        }
+    // 次の画像へ切り替える (リピート設定に従う)。自動めくり中なら再生を続ける
+    function goToNextImage() {
+        clearInterval(appState.autoPlayInterval);
+        appState.autoPlayInterval = null;
 
-        // === 画リピ（現在の画像を繰り返し）モード ===
-        if (appState.loopMode === 'image' && appState.image) {
-            initGame(appState.image, continueAutoPlay);
-            appState.visibleWidth = appState.stepSize * 2;
-            if (continueAutoPlay) {
-                scheduleAutoPlayRestart();
-            } else {
-                stopAutoPlay();
-            }
-            return;
-        }
+        const hasNext = appState.imageFileIndex + 1 < appState.imageFiles.length;
+        let nextIndex = -1;
+        if (appState.loopMode === 'image') nextIndex = appState.imageFileIndex;
+        else if (hasNext) nextIndex = appState.imageFileIndex + 1;
+        else if (appState.loopMode === 'folder') nextIndex = 0;
 
-        // === 全リピ（フォルダ内全画像を順番に繰り返し）または通常進行 ===
-        const nextIndex = appState.imageFileIndex + 1 < appState.imageFiles.length
-            ? appState.imageFileIndex + 1
-            : (appState.loopMode === 'folder' ? 0 : -1);
-
-        if (nextIndex >= 0 && appState.imageFiles.length > 0) {
-            if (nextIndex === appState.imageFileIndex && appState.image) {
-                // 同じ画像の場合は再読み込みせずに初期化 (1枚しかない場合など)
-                initGame(appState.image, continueAutoPlay);
-                appState.visibleWidth = appState.stepSize * 2;
-                if (continueAutoPlay) {
-                    scheduleAutoPlayRestart();
-                } else {
-                    stopAutoPlay();
-                }
-            } else {
-                appState.imageFileIndex = nextIndex;
-                updateImageNavUI();
-                const file = appState.imageFiles[nextIndex];
-                const token = ++appState.loadToken;
-                loadImageFile(file, img => {
-                    if (token !== appState.loadToken) return;
-                    initGame(img, continueAutoPlay);
-                    if (continueAutoPlay) {
-                        scheduleAutoPlayRestart();
-                    } else {
-                        stopAutoPlay();
-                    }
-                }, () => {
-                    stopAutoPlay();
-                    alert('画像を読み込めなかったため自動再生を停止しました: ' + (file && file.name));
-                });
-            }
-        } else {
+        if (nextIndex < 0) {
             stopAutoPlay();
+        } else if (nextIndex === appState.imageFileIndex) {
+            // 同じ画像なら読み込み直さず最初に戻す
+            initGame(appState.image, appState.imageFile);
+            if (appState.autoPlaying) scheduleAutoPlayRestart();
+        } else {
+            loadImageAt(nextIndex);
         }
     }
 
     function stopAutoPlay() {
+        appState.autoPlaying = false;
         if (appState.autoPlayRestartTimer) {
             clearTimeout(appState.autoPlayRestartTimer);
             appState.autoPlayRestartTimer = null;
@@ -2658,8 +1803,7 @@ document.addEventListener('DOMContentLoaded', () => {
     }
 
     function startAutoRewind(skipFirst = false) {
-        const minVisible = appState.stepSize * 2;
-        if (!appState.image || appState.visibleWidth <= minVisible) return;
+        if (!appState.image || appState.visibleWidth <= getMinVisible()) return;
 
         stopAutoPlay();
 
@@ -2667,7 +1811,7 @@ document.addEventListener('DOMContentLoaded', () => {
         if (!skipFirst) handlePrevDay();
 
         appState.autoRewindInterval = setInterval(() => {
-            if (appState.visibleWidth <= minVisible) {
+            if (appState.visibleWidth <= getMinVisible()) {
                 stopAutoRewind();
                 return;
             }
@@ -2703,317 +1847,11 @@ document.addEventListener('DOMContentLoaded', () => {
         if (loopFolderBtn) loopFolderBtn.classList.toggle('loop-active', appState.loopMode === 'folder');
         if (loopImageBtn) loopImageBtn.classList.toggle('loop-active', appState.loopMode === 'image');
 
-        // 完了状態中にループモードを切り替えた場合、「めくり」ボタンの有効状態を同期
-        if (appState.image && appState.isFinished && autoPlayBtn) {
-            const hasNext = appState.imageFileIndex + 1 < appState.imageFiles.length;
-            const isLoop = appState.loopMode === 'folder' || appState.loopMode === 'image';
-            autoPlayBtn.disabled = !(hasNext || isLoop);
-        }
-    }
-
-    // ==========================================
-    //  HISTORY
-    // ==========================================
-    function addHistoryItem(entry) {
-        if (!historyList) return;
-        const li = document.createElement('li');
-        const priceStr = entry.price ? `¥${entry.price.toLocaleString()}` : '';
-
-        const stepSpan = document.createElement('span');
-        stepSpan.className = 'step-info';
-        stepSpan.textContent = `Day ${entry.step}`;
-
-        const priceSpan = document.createElement('span');
-        priceSpan.className = 'price-info';
-        priceSpan.textContent = priceStr;
-
-        const sellSpan = document.createElement('span');
-        sellSpan.className = 'pos-info sell-pos';
-        sellSpan.textContent = String(entry.sell);
-
-        const sepSpan = document.createElement('span');
-        sepSpan.className = 'pos-sep';
-        sepSpan.textContent = '-';
-
-        const buySpan = document.createElement('span');
-        buySpan.className = 'pos-info buy-pos';
-        buySpan.textContent = String(entry.buy);
-
-        const techSpan = document.createElement('span');
-        techSpan.className = 'tech-info';
-        techSpan.textContent = entry.technique ? `[${entry.technique}]` : '';
-
-        li.append(stepSpan, priceSpan, sellSpan, sepSpan, buySpan, techSpan);
-        historyList.insertBefore(li, historyList.firstChild);
+        updateNavButtons(); // 右端で切り替えた時に「次」「めくり」の有効状態を合わせる
     }
 
     // ==========================================
     //  RESULTS OVERLAY
     // ==========================================
-    function drawResults() {
-        ctx.drawImage(appState.image, 0, 0);
 
-        ctx.font = "bold 14px Arial";
-        ctx.textAlign = "center";
-        ctx.textBaseline = "bottom";
-
-        const initialVisible = appState.stepSize * 2;
-
-        appState.history.forEach((entry, index) => {
-            const xPos = typeof entry.xPos === 'number'
-                ? entry.xPos
-                : (initialVisible + (index * appState.stepSize));
-
-            const feedback = verifyConsistency(entry, index > 0 ? appState.history[index - 1] : null);
-            const prev = index > 0 ? appState.history[index - 1] : { sell: 0, buy: 0 };
-
-            if (entry.sell !== prev.sell || entry.buy !== prev.buy || entry.technique) {
-                const yPos = 50 + (index % 5) * 40;
-
-                let boxColor = "rgba(0, 0, 0, 0.7)";
-                if (feedback && feedback.isConsistent === false) {
-                    boxColor = "rgba(200, 50, 50, 0.85)";
-                } else if (feedback && feedback.isConsistent === true) {
-                    boxColor = "rgba(50, 150, 50, 0.85)";
-                }
-
-                const text = `${entry.sell}-${entry.buy}`;
-                const tech = entry.technique || "";
-                const msg = (feedback && feedback.message) ? feedback.message : "";
-                const width = Math.max(
-                    ctx.measureText(text).width,
-                    ctx.measureText(tech).width,
-                    ctx.measureText(msg).width
-                ) + 20;
-
-                const boxHeight = msg ? 75 : (tech ? 55 : 35);
-                ctx.fillStyle = boxColor;
-                ctx.fillRect(xPos - width / 2, yPos - 35, width, boxHeight);
-
-                ctx.fillStyle = "#fff";
-                ctx.fillText(text, xPos, yPos);
-
-                if (tech) {
-                    ctx.fillStyle = "#ffdd55";
-                    ctx.fillText(tech, xPos, yPos + 20);
-                }
-                if (msg) {
-                    ctx.font = "bold 11px Arial";
-                    ctx.fillStyle = "#fecaca";
-                    ctx.fillText(msg, xPos, yPos + 38);
-                    ctx.font = "bold 14px Arial";
-                }
-            }
-        });
-
-        drawPaintStrokes();
-    }
-
-    function verifyConsistency(current, prev) {
-        if (!current.technique) return null;
-        const tech = current.technique;
-        const sell = current.sell;
-        const buy = current.buy;
-        const prevSell = prev ? prev.sell : 0;
-        const prevBuy = prev ? prev.buy : 0;
-        const sellAdded = sell > prevSell;
-        const buyAdded = buy > prevBuy;
-
-        if (tech === "下半身" || tech === "逆N大") {
-            if (sellAdded && buy <= prevBuy) return { isConsistent: true };
-            if (buyAdded) return { isConsistent: false, message: "下半身は売り局面です" };
-            if (sell > buy) return { isConsistent: true };
-            return { isConsistent: false };
-        }
-        if (tech === "逆下半身" || tech === "N大" || tech === "下半身の逆") {
-            if (buyAdded && sell <= prevSell) return { isConsistent: true };
-            if (sellAdded) return { isConsistent: false, message: "逆下半身は買い局面です" };
-            if (buy > sell) return { isConsistent: true };
-            return { isConsistent: false };
-        }
-        if (tech === "もの別れ") {
-            if (sell > buy && sellAdded) return { isConsistent: true };
-            if (buy > sell && buyAdded) return { isConsistent: true };
-            return { isConsistent: true };
-        }
-        return null;
-    }
-
-    // ==========================================
-    //  AUTO PRICE DETECTION
-    // ==========================================
-    function getSourceCtx() {
-        if (!appState.image) return null;
-        if (!appState.sourceCanvas || appState.sourceCanvas.width !== appState.image.width || appState.sourceCanvas.height !== appState.image.height) {
-            appState.sourceCanvas = document.createElement('canvas');
-            appState.sourceCanvas.width = appState.image.width;
-            appState.sourceCanvas.height = appState.image.height;
-            appState.sourceCtx = appState.sourceCanvas.getContext('2d', { willReadFrequently: true });
-            appState.sourceCtx.drawImage(appState.image, 0, 0);
-        }
-        return appState.sourceCtx;
-    }
-
-    function detectAndSetCandlePrice() {
-        if (!appState.image || !appState.priceCalibrated) return;
-
-        const sourceCtx = getSourceCtx();
-        if (!sourceCtx) return;
-
-        // Target X: Center of newly revealed candle area [visibleWidth - stepSize, visibleWidth]
-        const targetX = Math.floor(appState.visibleWidth - (appState.stepSize / 2));
-        if (targetX < 0 || targetX >= appState.totalWidth) return;
-
-        const searchRadius = 15;
-        const stripX = Math.max(0, targetX - searchRadius);
-        const stripRight = Math.min(appState.totalWidth, targetX + searchRadius + 1);
-        const stripW = stripRight - stripX;
-        if (stripW <= 0 || appState.height <= 0) return;
-
-        // Read the entire vertical strip once
-        const stripData = sourceCtx.getImageData(stripX, 0, stripW, appState.height).data;
-        const centerRelX = targetX - stripX;
-
-        // Estimate background RGB along targetX using quantized color histogram (most frequent color bucket)
-        const buckets = new Map();
-        let dominantBucket = null;
-        let maxCount = 0;
-
-        for (let y = 0; y < appState.height; y++) {
-            const idx = (y * stripW + centerRelX) * 4;
-            const r = stripData[idx];
-            const g = stripData[idx + 1];
-            const b = stripData[idx + 2];
-            const key = ((r >> 4) << 8) | ((g >> 4) << 4) | (b >> 4);
-            let entry = buckets.get(key);
-            if (!entry) {
-                entry = { count: 0, sumR: 0, sumG: 0, sumB: 0 };
-                buckets.set(key, entry);
-            }
-            entry.count++;
-            entry.sumR += r;
-            entry.sumG += g;
-            entry.sumB += b;
-            if (entry.count > maxCount) {
-                maxCount = entry.count;
-                dominantBucket = entry;
-            }
-        }
-
-        const bgR = dominantBucket ? dominantBucket.sumR / dominantBucket.count : 255;
-        const bgG = dominantBucket ? dominantBucket.sumG / dominantBucket.count : 255;
-        const bgB = dominantBucket ? dominantBucket.sumB / dominantBucket.count : 255;
-
-        function isBackgroundPixel(r, g, b) {
-            return Math.abs(r - bgR) < 35 && Math.abs(g - bgG) < 35 && Math.abs(b - bgB) < 35;
-        }
-
-        let segments = [];
-        let currentSegment = null;
-
-        // Ignore top 5% and bottom 5% (headers/date axis)
-        const yMin = Math.floor(appState.height * 0.05);
-        const yMax = Math.ceil(appState.height * 0.95);
-
-        for (let y = yMin; y < yMax; y++) {
-            const idx = (y * stripW + centerRelX) * 4;
-            const r = stripData[idx];
-            const g = stripData[idx + 1];
-            const b = stripData[idx + 2];
-
-            if (!isBackgroundPixel(r, g, b)) {
-                if (!currentSegment) {
-                    currentSegment = { startY: y, endY: y, sumR: r, sumG: g, sumB: b, count: 1 };
-                } else {
-                    currentSegment.endY = y;
-                    currentSegment.sumR += r;
-                    currentSegment.sumG += g;
-                    currentSegment.sumB += b;
-                    currentSegment.count++;
-                }
-            } else if (currentSegment) {
-                if (currentSegment.endY - currentSegment.startY > 2) {
-                    segments.push(currentSegment);
-                }
-                currentSegment = null;
-            }
-        }
-        if (currentSegment && (currentSegment.endY - currentSegment.startY > 2)) {
-            segments.push(currentSegment);
-        }
-
-        if (segments.length === 0) return;
-
-        let candidate = null;
-        let maxLen = 0;
-
-        for (const seg of segments) {
-            const len = seg.endY - seg.startY;
-            const avgR = seg.sumR / seg.count;
-            const avgG = seg.sumG / seg.count;
-            const avgB = seg.sumB / seg.count;
-            const isRed = (avgR > avgG + 25 && avgR > avgB + 25);
-
-            if (len > maxLen) {
-                maxLen = len;
-                candidate = seg;
-                candidate.isRed = isRed;
-            }
-        }
-
-        if (candidate && maxLen > 5) {
-            const bodyTopY = findBodyYInStrip(stripData, stripW, centerRelX, candidate.startY, candidate.endY, true, isBackgroundPixel);
-            const bodyBottomY = findBodyYInStrip(stripData, stripW, centerRelX, candidate.startY, candidate.endY, false, isBackgroundPixel);
-
-            const closeY = candidate.isRed ? bodyTopY : bodyBottomY;
-
-            const price = yToPrice(closeY);
-            if (price !== null) {
-                if (priceInput) {
-                    priceInput.value = price;
-                    priceInput.classList.add('price-flash');
-                    setTimeout(() => priceInput.classList.remove('price-flash'), 500);
-                }
-                updatePLDisplay();
-            }
-        }
-    }
-
-    function findBodyYInStrip(stripData, stripW, centerRelX, startY, endY, findTop, isBackgroundPixel) {
-        const threshold = 3;
-        const len = endY - startY;
-        if (len < 5) return findTop ? startY : endY;
-
-        if (findTop) {
-            for (let y = startY; y <= endY; y++) {
-                if (measureWidthInStrip(stripData, stripW, centerRelX, y, isBackgroundPixel) >= threshold) return y;
-            }
-            return startY;
-        } else {
-            for (let y = endY; y >= startY; y--) {
-                if (measureWidthInStrip(stripData, stripW, centerRelX, y, isBackgroundPixel) >= threshold) return y;
-            }
-            return endY;
-        }
-    }
-
-    function measureWidthInStrip(stripData, stripW, centerRelX, y, isBackgroundPixel) {
-        const rowOffset = y * stripW;
-
-        let leftCount = 0;
-        for (let i = centerRelX; i >= 0; i--) {
-            const idx = (rowOffset + i) * 4;
-            if (isBackgroundPixel(stripData[idx], stripData[idx + 1], stripData[idx + 2])) break;
-            leftCount++;
-        }
-
-        let rightCount = 0;
-        for (let i = centerRelX + 1; i < stripW; i++) {
-            const idx = (rowOffset + i) * 4;
-            if (isBackgroundPixel(stripData[idx], stripData[idx + 1], stripData[idx + 2])) break;
-            rightCount++;
-        }
-
-        return leftCount + rightCount;
-    }
 });

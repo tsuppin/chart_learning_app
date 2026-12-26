@@ -1,5 +1,8 @@
 # Chart Learning App Development Task List
 
+> [!NOTE]
+> 初期の作業リストです。建玉入力・損益計算・技タグ・履歴・整合性評価は、現在のアプリからは削除しています。今の使い方は `walkthrough.md` を参照してください。
+
 - [x] **Project Initialization**
   - [x] Create `chart_learning_app` directory
   - [x] Create `index.html` structure

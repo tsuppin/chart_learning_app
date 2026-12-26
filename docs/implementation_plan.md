@@ -1,5 +1,8 @@
 # Implementation Plan - 相場師朗流・チャートめくり学習アプリ
 
+> [!NOTE]
+> 初期の計画書です。建玉入力・損益計算・技タグ・履歴・整合性評価は、現在のアプリからは削除しています。今の使い方は `walkthrough.md` を参照してください。
+
 ## Goal Description
 
 ユーザーがアップロードしたチャート画像を使い、右端を隠して少しずつめくることで、実際の相場変動をシミュレーションしながら「建玉（ポジション）」の練習ができるWebアプリケーションを開発する。
@@ -13,7 +16,7 @@
 
 ### Directory Structure
 
-`c:\Users\tsuyoshi_tsuchiya\.gemini\antigravity\scratch\arkanoid\chart_learning_app\` (New Directory)
+`chart_learning_app/` (New Directory)
 
 - `index.html`: Main application structure.
 - `style.css`: Styles for the application.
@@ -21,7 +24,7 @@
 
 ### [chart_learning_app]
 
-#### [NEW] [index.html](file:///c%3A/Users/tsuyoshi_tsuchiya/.gemini/antigravity/scratch/arkanoid/chart_learning_app/index.html)
+#### [NEW] [index.html](../index.html)
 
 - **Structure**:
   - Header with title.
@@ -35,13 +38,13 @@
     - History list/table showing past inputs.
   - Result Modal/Section.
 
-#### [NEW] [style.css](file:///c%3A/Users/tsuyoshi_tsuchiya/.gemini/antigravity/scratch/arkanoid/chart_learning_app/style.css)
+#### [NEW] [style.css](../style.css)
 
 - **Theme**: Dark pro-style theme (suitable for trading apps). Dark background, high contrast text.
 - **Canvas**: Responsive canvas that fits the container.
 - **Overlay**: An absolute positioned `div` or a drawn rectangle on the canvas to obscure the future chart.
 
-#### [NEW] [script.js](file:///c%3A/Users/tsuyoshi_tsuchiya/.gemini/antigravity/scratch/arkanoid/chart_learning_app/script.js)
+#### [NEW] [script.js](../script.js)
 
 - **State Management**:
   - `currentStep`: Integer, current day index.

@@ -11,7 +11,7 @@
     <link
         href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=Noto+Sans+JP:wght@400;500;700&display=swap"
         rel="stylesheet">
-    <link rel="stylesheet" href="style.css?v=4">
+    <link rel="stylesheet" href="style.css?v=5">
 </head>
 
 <body>
@@ -133,131 +133,13 @@
                 </div>
 
                 </div>
-
-                <!-- 削除済み機能 (script.js が要素を参照するため非表示で保持) -->
-                <div class="removed-features" hidden>
-                <!-- Candle Width Calibration -->
-                <div class="calibration-section">
-                    <h3>📏 ローソク足キャリブレーション</h3>
-                    <button id="calibrateBtn" class="calibrate-btn" disabled>📏 ローソク足幅を計測</button>
-                    <div id="calibrateStatus" class="calibrate-status"></div>
-                </div>
-
-                <!-- Price Axis Calibration -->
-                <div class="calibration-section price-cal">
-                    <h3>💰 価格キャリブレーション</h3>
-                    <button id="priceCalibrateBtn" class="calibrate-btn price-cal-btn" disabled>💰 価格軸を設定</button>
-                    <div id="priceCalibrateStatus" class="calibrate-status"></div>
-                    <div class="price-read-toggle">
-                        <label class="toggle-label" for="priceReadModeToggle">
-                            <input type="checkbox" id="priceReadModeToggle" disabled>
-                            <span class="toggle-slider"></span>
-                            <span class="toggle-text">🖱️ クリックで株価読取</span>
-                        </label>
-                    </div>
-                </div>
-
-                <!-- 株価・建玉セクション -->
-                <div class="input-group stockprice-group">
-
-                    <div class="price-input-container">
-                        <label for="currentPrice">現在株価</label>
-                        <input type="number" id="currentPrice" placeholder="クリックで自動入力">
-                    </div>
-
-                    <div class="position-inputs vertical">
-                        <div class="input-wrapper red">
-                            <label for="buyPos">🔴 買</label>
-                            <div class="step-control">
-                                <button id="buyDec" class="small-btn">−</button>
-                                <input type="number" id="buyPos" value="0" min="0" step="100">
-                                <button id="buyInc" class="small-btn">+</button>
-                            </div>
-                        </div>
-                        <div class="input-wrapper blue">
-                            <label for="sellPos">🔵 売</label>
-                            <div class="step-control">
-                                <button id="sellDec" class="small-btn">−</button>
-                                <input type="number" id="sellPos" value="0" min="0" step="100">
-                                <button id="sellInc" class="small-btn">+</button>
-                            </div>
-                        </div>
-                    </div>
-                </div>
-
-                <!-- 損益パネル -->
-                <div class="pl-panel">
-                    <h3>📊 損益</h3>
-
-                    <!-- 建値情報 -->
-                    <div class="entry-prices" id="entryPricesSection">
-                        <div class="entry-price-row hidden" id="buyEntryRow">
-                            <span class="entry-label">🔴 買い建値</span>
-                            <span class="entry-value" id="avgBuyPriceDisplay">-</span>
-                        </div>
-                        <div class="entry-price-row hidden" id="sellEntryRow">
-                            <span class="entry-label">🔵 売り建値</span>
-                            <span class="entry-value" id="avgSellPriceDisplay">-</span>
-                        </div>
-                    </div>
-
-                    <!-- 含み損益の詳細 -->
-                    <div class="pl-detail-section" id="plDetailSection">
-                        <div class="pl-detail-row hidden" id="buyPLRow">
-                            <span>買い含み</span>
-                            <span id="buyUnrealizedPL" class="pl-val">0</span>
-                        </div>
-                        <div class="pl-detail-row hidden" id="sellPLRow">
-                            <span>売り含み</span>
-                            <span id="sellUnrealizedPL" class="pl-val">0</span>
-                        </div>
-                    </div>
-
-                    <!-- メイン損益表示 -->
-                    <div class="pl-main">
-                        <div class="pl-item">
-                            <span>含み損益</span>
-                            <span id="unrealizedPL" class="pl-val-big">0</span>
-                        </div>
-                        <div class="pl-item">
-                            <span>確定損益</span>
-                            <span id="realizedPL" class="pl-val-big">0</span>
-                        </div>
-                        <div class="pl-total">
-                            <span>合計損益</span>
-                            <span id="totalPL" class="pl-val-total">0</span>
-                        </div>
-                    </div>
-                </div>
-
-                <div class="input-group">
-                    <h3>🏷️ 技タグ (任意)</h3>
-                    <select id="techniqueTag" aria-label="技タグ">
-                        <option value="">なし</option>
-                        <option value="下半身">下半身</option>
-                        <option value="逆下半身">逆下半身</option>
-                        <option value="もの別れ">もの別れ</option>
-                        <option value="N大">N大</option>
-                        <option value="逆N大">逆N大</option>
-                        <option value="高校生タイム">高校生タイム</option>
-                        <option value="9の法則">9の法則</option>
-                        <option value="7の法則">7の法則</option>
-                        <option value="トライ届かず">トライ届かず</option>
-                    </select>
-                </div>
-
-                <div class="history-log">
-                    <h3>📋 履歴</h3>
-                    <ul id="historyList"></ul>
-                </div>
-                </div><!-- /.removed-features -->
                 </div> <!-- /.panel-scroll-area -->
 
                 </div><!-- /.panel-grid -->
             </aside>
         </main>
     </div>
-    <script src="script.js?v=30"></script>
+    <script src="script.js?v=31"></script>
 </body>
 
 </html>
